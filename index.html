@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>SDGs 不塑永續-淨灘</title>
+<style>
+:root{--sky1:#9bd0ff;--sky2:#cbe9ff;--sand1:#f3d9a5;--sand2:#f0c37a}
+html,body{height:100%;margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans","Helvetica Neue",Arial}
+.game{position:relative;height:100vh;overflow:hidden;background:linear-gradient(var(--sky1),var(--sky2))}
+header{position:absolute;left:12px;top:12px;z-index:120}
+header h1{font-size:28px;font-weight:800;margin:0}
+.hud{position:absolute;right:12px;top:12px;text-align:right;z-index:120}
+.hud .score{font-weight:700}
+main{position:relative;height:100%;width:100%}
+.sea{position:absolute;left:0;right:0;top:0;height:55%;background:linear-gradient(var(--sky1),var(--sky2));z-index:1}
+.sand{position:absolute;left:0;right:0;bottom:0;height:45%;background:linear-gradient(var(--sand1),var(--sand2));z-index:2}
+.sun{position:absolute;width:86px;height:86px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#fff59d,#ffd54f);box-shadow:0 8px 30px rgba(255,180,50,0.3);z-index:80;transform:translate(-50%,-50%)}
+#cloudLayer{position:absolute;left:0;right:0;top:4%;height:28%;pointer-events:none;z-index:70;overflow:hidden}
+.cloud{position:absolute;will-change:transform,opacity;opacity:0.95}
+.cloud svg{display:block}
+.trash-layer{position:absolute;inset:0;z-index:40}
+.trash{position:absolute;display:flex;align-items:center;justify-content:center;user-select:none;cursor:pointer;transition:opacity .25s ease,transform .25s ease;}
+.trash svg{width:70%;height:70%;pointer-events:none}
+.trash.picked{opacity:.08;filter:grayscale(60%);cursor:default}
+footer{position:absolute;left:12px;bottom:12px;z-index:120;font-size:12px;opacity:.9}
+.modal{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:200;background:linear-gradient(180deg,rgba(0,0,0,0)0%,rgba(0,0,0,0.5)40%)}
+.card{background:rgba(255,255,255,0.98);padding:28px;border-radius:12px;min-width:320px;text-align:center}
+.btn{padding:8px 14px;border-radius:8px;border:none;cursor:pointer;font-weight:700}
+.btn.primary{background:#1e90ff;color:#fff}
+</style>
+</head>
+<body>
+<div class="game" id="game">
+<header><h1>SDGs 不塑永續-淨灘</h1></header>
+<div class="hud" id="hud">
+<div class="score">分數: <span id="score">0</span></div>
+<div>剩餘垃圾: <span id="remaining">50</span></div>
+<div>時間: <span id="time">06:00</span></div>
+</div>
+<main>
+<div class="sea"></div>
+<div class="sand"></div>
+<div id="cloudLayer"></div>
+<div id="sun" class="sun"></div>
+<div class="trash-layer" id="trashLayer"></div>
+</main>
+<footer>點擊垃圾可撿起；每撿一個垃圾，時間前進一單位，全部撿完即入夜。</footer>
+</div>
+<template id="modalTpl">
+<div class="modal">
+<div class="card">
+<h2 id="modalTitle" style="font-size:22px;font-weight:800;margin-bottom:6px">任務成功</h2>
+<p id="modalMsg" style="margin-bottom:18px">你已清理完所有垃圾，海灘已接近夜晚。恭喜！</p>
+<div style="display:flex;gap:12px;justify-content:center">
+<button class="btn" id="retryBtn">再玩一次</button>
+<button class="btn primary" id="nextBtn">前往下一關</button>
+</div>
+</div>
+</div>
+</template>
+<script>
+(function(){
+const TRASH_TYPES=[{name:'保特瓶',size:'small',points:5},{name:'紙類',size:'small',points:5},{name:'餐盒',size:'medium',points:10},{name:'塑膠袋',size:'medium',points:10},{name:'保麗龍',size:'large',points:20},{name:'飲料杯',size:'small',points:5},{name:'漂流垃圾',size:'large',points:20}];
+const TOTAL_TRASH=50;
+const gameEl=document.getElementById('game');
+const trashLayer=document.getElementById('trashLayer');
+const scoreEl=document.getElementById('score');
+const remEl=document.getElementById('remaining');
+const timeEl=document.getElementById('time');
+const sunEl=document.getElementById('sun');
+const cloudLayer=document.getElementById('cloudLayer');
+let trashItems=[]; let score=0; let pickedCount=0; let gameOver=false;
+const startHour=6; const endHour=18; const totalMinutes=(endHour-startHour)*60;
+const unitMinutes=totalMinutes/TOTAL_TRASH; let currentMinutes=0;
+function rand(min,max){return min+Math.random()*(max-min)}
+function makeIcon(type){const svgns='http://www.w3.org/2000/svg';const svg=document.createElementNS(svgns,'svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('width','44');svg.setAttribute('height','44');svg.style.display='block';svg.style.pointerEvents='none';const rect=(x,y,w,h,rx,fill)=>{let r=document.createElementNS(svgns,'rect');r.setAttribute('x',x);r.setAttribute('y',y);r.setAttribute('width',w);r.setAttribute('height',h);if(rx)r.setAttribute('rx',rx);r.setAttribute('fill',fill||'#fff');r.setAttribute('stroke','#333');r.setAttribute('stroke-width','0.6');svg.appendChild(r)};
+const circle=(cx,cy,radius,fill)=>{let c=document.createElementNS(svgns,'circle');c.setAttribute('cx',cx);c.setAttribute('cy',cy);c.setAttribute('r',radius);c.setAttribute('fill',fill||'#fff');c.setAttribute('stroke','#333');c.setAttribute('stroke-width','0.6');svg.appendChild(c)};
+const path=(d,fill)=>{let p=document.createElementNS(svgns,'path');p.setAttribute('d',d);p.setAttribute('fill',fill||'#fff');p.setAttribute('stroke','#333');p.setAttribute('stroke-width','0.6');svg.appendChild(p)};
+switch(type.name){case '保特瓶':rect(9,2,6,3,0.6,'#e6f7ff');rect(8,5,8,14,1,'#dff3ff');break;case '紙類':rect(4,4,16,16,1,'#fff9e6');path('M6 8h12v1H6z','#f0e6b3');path('M6 11h12v1H6z','#f0e6b3');break;case '餐盒':rect(3,7,18,10,1,'#fff');rect(4,9,16,2,0.5,'#f6f6f6');break;case '塑膠袋':path('M6 6c0-1 1-2 2-2h8c1 0 2 1 2 2v10c0 1-1 2-2 2H8c-1 0-2-1-2-2V6z','#f8f8f8');break;case '保麗龍':circle(12,12,6,'#fff');break;case '飲料杯':rect(8,4,8,12,1,'#fff');rect(9,2,6,2,0.5,'#fff');break;default:rect(6,6,12,12,1,'#fff');}
+return svg;}
+function createTrashElement(item){
+const el=document.createElement('div');el.className='trash';
+const size=item.type.size==='small'?46:item.type.size==='medium'?60:72;
+el.style.width=size+'px';el.style.height=size+'px';
+const rect=trashLayer.getBoundingClientRect();
+el.style.left=(rect.width*(item.left/100)-size/2)+'px';
+el.style.top=(rect.height*(item.top/100)-size/2)+'px';
+el.style.position='absolute';
+el.style.transform=`rotate(${item.rotation}deg) scale(${item.scale||1})`;
+el.dataset.id=item.id;const icon=makeIcon(item.type);el.appendChild(icon);
+el.addEventListener('click', e=>{
+if(gameOver||item.picked) return;
+const b=el.getBoundingClientRect();
+if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom) return;
+item.picked=true; el.classList.add('picked'); score+=item.type.points; pickedCount++; currentMinutes+=unitMinutes; updateHUD();
+if(pickedCount>=TOTAL_TRASH) animateSunToNight();
+});
+trashLayer.appendChild(el);
+return el;}
+function generateTrash(){trashLayer.innerHTML='';trashItems=[];
+const now=Date.now();
+for(let i=0;i<TOTAL_TRASH;i++){
+const t=TRASH_TYPES[Math.floor(Math.random()*TRASH_TYPES.length)];
+const top=50+Math.random()*40; const left=Math.random()*92;
+const rotation=Math.floor(Math.random()*360);
+const id='trash-'+i+'-'+now+'-'+Math.floor(Math.random()*10000);
+const item={id,type:t,top,left,rotation,picked:false}; trashItems.push(item);
+createTrashElement(item);
+}
+updateHUD();}
+function updateHUD(){
+scoreEl.textContent=score;
+remEl.textContent=TOTAL_TRASH-pickedCount;
+const h=Math.floor((startHour*60+currentMinutes)/60);
+const m=Math.floor((startHour*60+currentMinutes)%60);
+timeEl.textContent=`${h.toString().padStart(2,'0')}:${m.toString().padStart(2,'0')}`;
+updateSunPosition();}
+function updateSunPosition(){
+const progress=currentMinutes/totalMinutes; //0~1
+const angle=Math.PI*(1-progress); // 180°->0°
+const x=50+40*Math.cos(angle); const y=70-40*Math.sin(angle);
+sunEl.style.left=x+'%'; sunEl.style.top=y+'%';}
+function animateSunToNight(){
+gameOver=true;
+document.querySelector('.game').style.background='linear-gradient(#00121a,#001a33)';
+document.querySelector('.sea').style.background='linear-gradient(#012233,#00334d)';
+document.querySelector('.sand').style.background='linear-gradient(#2b2b2b,#1a1a1a)';
+sunEl.style.display='none';
+showModal('任務成功','你已清理完所有垃圾，海灘已接近夜晚。恭喜！');}
+function showModal(title,msg){
+const tpl=document.getElementById('modalTpl');const clone=tpl.content.firstElementChild.cloneNode(true);
+clone.querySelector('#modalTitle').textContent=title;
+clone.querySelector('#modalMsg').textContent=msg;
+document.body.appendChild(clone);
+document.getElementById('retryBtn').addEventListener('click',()=>{document.body.removeChild(clone);resetGame();});
+document.getElementById('nextBtn').addEventListener('click',()=>{alert('準備前往下一關（示範）');});
+}
+/* Clouds */
+const CLOUD_SHAPES=['M10 20c0-8 10-10 15-5s10-5 20 0 10 10 0 15H10z','M5 18c0-6 8-8 12-4s8-4 16 0 8 8 0 12H5z','M8 16c0-5 7-8 12-6s9-3 18 1 7 7 0 10H8z'];
+function spawnCloud(){
+const svgns='http://www.w3.org/2000/svg';
+const svg=document.createElementNS(svgns,'svg');
+const path=document.createElementNS(svgns,'path');
+const shape=CLOUD_SHAPES[Math.floor(Math.random()*CLOUD_SHAPES.length)];
+path.setAttribute('d',shape);
+path.setAttribute('fill','rgba(255,255,255,'+ (rand(0.6,1).toFixed(2)) +')');
+svg.appendChild(path);
+const w=Math.floor(rand(80,260)); const h=Math.floor(w*0.45);
+svg.setAttribute('width',w); svg.setAttribute('height',h); svg.setAttribute('viewBox','0 0 64 24');
+const wrapper=document.createElement('div'); wrapper.className='cloud'; wrapper.appendChild(svg);
+const top=rand(2,40); wrapper.style.top=top+'%';
+const startLeft=-(w+rand(20,200)); wrapper.style.position='absolute'; wrapper.style.left=startLeft+'px';
+const duration=rand(8,20);
+wrapper.style.transition=`transform ${duration}s linear`;
+cloudLayer.appendChild(wrapper);
+requestAnimationFrame(()=>{const travel=window.innerWidth+Math.abs(startLeft)+300; wrapper.style.transform=`translateX(${travel}px)`;});
+setTimeout(()=>{if(wrapper.parentElement) wrapper.parentElement.removeChild(wrapper);},(duration+1)*1000);
+}
+function generateClouds(initialCount=12){
+for(let i=0;i<initialCount;i++){setTimeout(()=>spawnCloud(),i*200);}
+setInterval(()=>spawnCloud(),700);
+}
+function resetGame(){
+trashLayer.innerHTML=''; score=0; pickedCount=0; currentMinutes=0; gameOver=false; trashItems=[];
+generateTrash(); sunEl.style.display=''; document.querySelector('.game').style.background=''; document.querySelector('.sea').style.background=''; document.querySelector('.sand').style.background=''; generateClouds(12); updateHUD();
+}
+window.addEventListener('resize',()=>{document.querySelectorAll('.trash').forEach((el,i)=>{const item=trashItems[i];if(!item) return; const size=item.type.size==='small'?46:item.type.size==='medium'?60:72; const rect=trashLayer.getBoundingClientRect(); el.style.left=(rect.width*(item.left/100)-size/2)+'px'; el.style.top=(rect.height*(item.top/100)-size/2)+'px';});});
+// init
+generateTrash(); generateClouds(12); updateHUD();
+window.SDGsGame={resetGame,trashItems};
+})();
+</script>
+</body>
+</html>
